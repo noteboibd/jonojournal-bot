@@ -1,4 +1,4 @@
-"""'Newspaper page' template (white card, blue header bar, highlighted headline, photo).
+"""'Newspaper page' template (light card, coloured header bar, highlighted headline, photo).
 
 Slide 1: header bar with your brand -> date -> headline (key words in blue) -> credit line
          -> one-line summary -> photo with "Swipe" pill -> optional sponsor banner.
@@ -28,6 +28,27 @@ def soft(rgb, amount: float):
     return tuple(int(c + (255 - c) * amount) for c in rgb)
 
 
+def is_dark(rgb) -> bool:
+    return (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) < 140
+
+
+def load_logo(box: tuple[int, int], on_dark: bool) -> Image.Image | None:
+    """brand/logo.png scaled to fit box; on a dark background its dark letters turn white."""
+    path = BRAND_DIR / "logo.png"
+    if not path.exists():
+        return None
+    im = Image.open(path).convert("RGBA")
+    im.thumbnail(box)
+    if on_dark:
+        px = im.load()
+        for yy in range(im.height):
+            for xx in range(im.width):
+                r, g, b, a = px[xx, yy]
+                if a and max(r, g, b) < 110:          # black/dark-grey letters -> white
+                    px[xx, yy] = (255, 255, 255, a)
+    return im
+
+
 def bn_date_long(dt: datetime) -> str:
     return f"{BN_MONTHS[dt.month - 1]} {str(dt.day).zfill(2).translate(BN_DIGITS)}, {str(dt.year).translate(BN_DIGITS)}"
 
@@ -35,35 +56,30 @@ def bn_date_long(dt: datetime) -> str:
 def header(img: Image.Image, category_bn: str):
     d = ImageDraw.Draw(img)
     bar, green, red = hex_rgb(config.HEADER_COLOR), hex_rgb(config.BRAND_GREEN), hex_rgb(config.BRAND_RED)
+    dark = is_dark(bar)
+    text_col = (255, 255, 255) if dark else soft(green, 0.1)
     d.rectangle([0, 0, W, HEADER_H], fill=bar)
-    d.rectangle([0, HEADER_H - 6, W, HEADER_H], fill=soft(red, 0.55))   # thin light-red line
-    logo = BRAND_DIR / "logo.png"
-    if logo.exists():
+    d.rectangle([0, HEADER_H - 6, W, HEADER_H], fill=red if dark or bar == (255, 255, 255) else soft(red, 0.55))
+    im = load_logo((360, 92), dark)
+    if im:
         # your logo, then a thin divider and the slogan
-        im = Image.open(logo).convert("RGBA")
-        im.thumbnail((360, 92))
         img.paste(im, (PAD, (HEADER_H - 6) // 2 - im.height // 2), im)
         if config.BRAND_TAGLINE:
             x = PAD + im.width + 26
-            d.line([(x, 40), (x, 84)], fill=soft(green, 0.5), width=2)
+            d.line([(x, 40), (x, 84)], fill=soft(text_col, 0.4) if dark else soft(green, 0.5), width=2)
             draw_text(d, (x + 22, (HEADER_H - 6) // 2), config.BRAND_TAGLINE, Font(28, bold=True),
-                      soft(green, 0.1), anchor="lm")
+                      text_col, anchor="lm")
     else:
-        # menu icon + brand name as text (+ slogan underneath)
-        d.rounded_rectangle([PAD, 38, PAD + 46, 84], radius=8, fill=green)
-        for i in range(3):
-            y = 49 + i * 12
-            d.rounded_rectangle([PAD + 9, y, PAD + 37, y + 5], radius=2, fill="white")
         name_y = 50 if config.BRAND_TAGLINE else HEADER_H // 2 + 2
-        draw_text(d, (PAD + 70, name_y), config.BRAND_NAME, Font(52, bold=True), green, anchor="lm")
+        draw_text(d, (PAD, name_y), config.BRAND_NAME, Font(52, bold=True), text_col, anchor="lm")
         bw = text_w(d, config.BRAND_NAME, Font(52, bold=True))
-        d.ellipse([PAD + 76 + bw, name_y + 4, PAD + 90 + bw, name_y + 18], fill=red)   # red dot
+        d.ellipse([PAD + 6 + bw, name_y + 4, PAD + 20 + bw, name_y + 18], fill=red)   # red dot
         if config.BRAND_TAGLINE:
-            draw_text(d, (PAD + 72, 98), config.BRAND_TAGLINE, Font(26), soft(green, 0.2), anchor="lm")
-    # category pill on the right
+            draw_text(d, (PAD + 2, 98), config.BRAND_TAGLINE, Font(26), text_col, anchor="lm")
+    # category pill on the right (red on a dark bar, brand colour on a light bar)
     f = Font(30, bold=True)
     tw = text_w(d, category_bn, f)
-    d.rounded_rectangle([W - PAD - tw - 44, 34, W - PAD, 88], radius=27, fill=green)
+    d.rounded_rectangle([W - PAD - tw - 44, 34, W - PAD, 88], radius=27, fill=red if dark else green)
     draw_text(d, (W - PAD - 22, 61), category_bn, f, "white", anchor="rm")
 
 
@@ -107,25 +123,44 @@ def cover_crop(photo: Image.Image, w: int, h: int) -> Image.Image:
 
 
 def placeholder(w: int, h: int, category: str) -> Image.Image:
-    """Used when the article has no usable photo: category colour panel."""
+    """Last resort only (no article photo AND no stock photo found): dark branded panel."""
     label_bn = config.CATEGORIES[category][0]
-    green, red = hex_rgb(config.BRAND_GREEN), hex_rgb(config.BRAND_RED)
-    img = Image.new("RGB", (w, h), soft(green, 0.80))
+    base = hex_rgb(config.BRAND_GREEN)
+    top, bottom = tuple(int(c * 0.55) for c in base), tuple(int(c * 0.25) for c in base)
+    img = Image.new("RGB", (w, h))
     d = ImageDraw.Draw(img)
-    r = int(h * 0.36)   # light red circle, slightly left of centre like the flag
-    cx, cy = int(w * 0.45), h // 2
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=soft(red, 0.62))
-    draw_text(d, (cx, cy - 70), label_bn, Font(92, bold=True), green, anchor="mm")
-    logo = BRAND_DIR / "logo.png"
-    if logo.exists():
-        im = Image.open(logo).convert("RGBA")
-        im.thumbnail((300, 95))
-        img.paste(im, (cx - im.width // 2, cy + 55 - im.height // 2), im)
-    else:
-        draw_text(d, (cx, cy + 70), config.BRAND_NAME, Font(40, bold=True), soft(green, 0.15), anchor="mm")
-    if config.BRAND_TAGLINE:
-        draw_text(d, (cx, cy + 150), config.BRAND_TAGLINE, Font(30, bold=True), soft(green, 0.15), anchor="mm")
+    for yy in range(h):
+        t = yy / max(1, h - 1)
+        d.line([(0, yy), (w, yy)], fill=tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3)))
+    for xx in range(-h, w, 28):                       # fine diagonal texture
+        d.line([(xx, h), (xx + h, 0)], fill=tuple(min(255, c + 10) for c in bottom), width=1)
+    d.rectangle([w // 2 - 60, h // 2 - 4, w // 2 + 60, h // 2 + 2], fill=hex_rgb(config.BRAND_RED))
+    draw_text(d, (w // 2, h // 2 - 70), label_bn, Font(84, bold=True), "white", anchor="mm")
+    im = load_logo((300, 90), True)
+    if im:
+        img.paste(im, (w // 2 - im.width // 2, h // 2 + 70 - im.height // 2), im)
     return img
+
+
+def symbolic_tag(img: Image.Image, x2: int, y1: int):
+    d = ImageDraw.Draw(img, "RGBA")
+    f = Font(24, bold=True)
+    label = "প্রতীকী ছবি"
+    w = text_w(d, label, f) + 30
+    d.rounded_rectangle([x2 - w, y1, x2, y1 + 44], radius=10, fill=(0, 0, 0, 170))
+    draw_text(d, (x2 - w // 2, y1 + 22), label, f, "white", anchor="mm")
+
+
+def bottom_shade(panel: Image.Image, height: int = 220) -> Image.Image:
+    """Soft dark fade at the bottom of the photo so the Swipe button always stands out."""
+    shade = Image.new("L", (1, height))
+    for i in range(height):
+        shade.putpixel((0, i), int(150 * (i / height) ** 1.6))
+    shade = shade.resize((panel.width, height))
+    black = Image.new("RGB", (panel.width, height), (0, 0, 0))
+    region = panel.crop((0, panel.height - height, panel.width, panel.height))
+    panel.paste(Image.composite(black, region, shade), (0, panel.height - height))
+    return panel
 
 
 def render_cover(post: dict, photo: Image.Image | None, path: Path):
@@ -149,7 +184,10 @@ def render_cover(post: dict, photo: Image.Image | None, path: Path):
     y += 6
     img_credit = f" | Image: {post['image_credit']}" if post.get("image_credit") else ""
     credit = f"{config.BRAND_HANDLE} | Source: {post['source']}{img_credit}"
-    draw_text(d, (PAD, y), credit, Font(24, italic=True), GREY)
+    cf = Font(24, italic=True)
+    while text_w(d, credit, cf) > W - 2 * PAD and len(credit) > 20:
+        credit = credit[:-2].rstrip() + "…" if not credit.endswith("…") else credit[:-3].rstrip() + "…"
+    draw_text(d, (PAD, y), credit, cf, GREY)
     y += 44
     sf, slines, slh = fit_text(d, post.get("summary_bn", ""), W - 2 * PAD, 84, sizes=[28, 26, 24], line_gap=1.4)
     for line in slines[:2]:
@@ -160,8 +198,10 @@ def render_cover(post: dict, photo: Image.Image | None, path: Path):
     ad = sponsor_banner()
     photo_bottom = H - (ad.height if ad else 0)
     ph = photo_bottom - y
-    panel = cover_crop(photo, W, ph) if photo else placeholder(W, ph, post["category"])
+    panel = bottom_shade(cover_crop(photo, W, ph)) if photo else placeholder(W, ph, post["category"])
     img.paste(panel, (0, y))
+    if photo and post.get("photo_symbolic"):
+        symbolic_tag(img, W - 24, y + 24)
     if ad:
         img.paste(ad, (0, photo_bottom))
 
@@ -228,9 +268,10 @@ def render_story(post: dict, path: Path):
             y += int(size * 0.9)
 
     d.rectangle([0, H - footer_h, W, H], fill=bar)
-    d.rectangle([0, H - footer_h, W, H - footer_h + 6], fill=soft(hex_rgb(config.BRAND_RED), 0.55))
+    red = hex_rgb(config.BRAND_RED)
+    d.rectangle([0, H - footer_h, W, H - footer_h + 6], fill=red if is_dark(bar) or bar == (255, 255, 255) else soft(red, 0.55))
     draw_text(d, (W // 2, H - footer_h // 2), f"{config.BRAND_NAME}: {config.BRAND_TAGLINE}  ফলো করুন {config.BRAND_HANDLE}",
-              Font(30, bold=True), hex_rgb(config.BRAND_GREEN), anchor="mm")
+              Font(30, bold=True), "white" if is_dark(bar) else hex_rgb(config.BRAND_GREEN), anchor="mm")
     img.save(path, "JPEG", quality=92)
 
 

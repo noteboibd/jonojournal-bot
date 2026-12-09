@@ -94,7 +94,7 @@ def paper_post(story: dict) -> dict | None:
             print("  skipped: article not usable")
             return None
         post.update(headline_bn=r["headline_bn"], highlight=r["highlight"], summary_bn=r["summary_bn"],
-                    body_bn=r["body_bn"], teaser_bn=r["teaser_bn"],
+                    body_bn=r["body_bn"], teaser_bn=r["teaser_bn"], image_query_en=r.get("image_query_en", ""),
                     hashtags=r["hashtags"] + post["hashtags"])
     elif not os.getenv("ANTHROPIC_API_KEY"):
         print("  no ANTHROPIC_API_KEY: slide 2 lists the outlets' headlines instead of a rewritten story")
@@ -139,6 +139,14 @@ def generate():
             post.update(summary_bn=post.get("subheadline_bn", ""), body_bn=post["key_points_bn"],
                         source=post["sources"][0]["name"], highlight=post.get("highlight", ""))
         photo = download_image(post.get("photo_url", ""))
+        if photo is None:   # no usable article photo -> stock photo, marked "প্রতীকী ছবি"
+            from .stock import find_photo
+            found = find_photo(post)
+            if found:
+                photo, credit = found
+                post.update(image_credit=credit, photo_symbolic=True)
+            else:
+                post["image_credit"] = ""
         images = render_paper(post, slug, photo)
     else:
         images = render_post(post, slug)

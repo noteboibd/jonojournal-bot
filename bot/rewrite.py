@@ -12,7 +12,7 @@ from . import config
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["usable", "headline_bn", "highlight", "summary_bn", "body_bn", "teaser_bn", "hashtags"],
+    "required": ["usable", "headline_bn", "highlight", "summary_bn", "body_bn", "teaser_bn", "hashtags", "image_query_en"],
     "properties": {
         "usable": {"type": "boolean"},
         "headline_bn": {"type": "string"},
@@ -21,6 +21,7 @@ SCHEMA = {
         "body_bn": {"type": "array", "items": {"type": "string"}},
         "teaser_bn": {"type": "string"},
         "hashtags": {"type": "array", "items": {"type": "string"}},
+        "image_query_en": {"type": "string"},
     },
 }
 
@@ -38,6 +39,9 @@ from other outlets in your own words for two image slides. Rules:
 - body_bn: 2 or 3 short paragraphs, 120-170 words in total, telling the story clearly.
 - teaser_bn: one catchy but honest sentence for the caption, max 100 characters.
 - hashtags: 3 short tags without '#'.
+- image_query_en: 2-4 English words to search a stock photo that fits the story's subject
+  (things or places, e.g. "drone night sky", "cricket stadium", "garment factory workers").
+  No names of people.
 - Set usable=false if the text is not a real news story (an advert, a list page, an error page,
   or too little information to write the post)."""
 

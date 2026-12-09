@@ -2,6 +2,7 @@
 real URL, main photo (og:image), and the article text (used only as input for the
 AI rewrite; it is never posted word for word)."""
 import io
+import re
 
 import requests
 import trafilatura
@@ -32,9 +33,19 @@ def read(url: str) -> dict:
     return {
         "url": url,
         "text": (doc.get("text") or "").strip(),
-        "image_url": doc.get("image") or "",
+        "image_url": doc.get("image") or _meta_image(r.text),
         "sitename": doc.get("sitename") or "",
     }
+
+
+META_IMG = re.compile(
+    r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)(?::src)?["\'][^>]*content=["\']([^"\']+)'
+    r'|<meta[^>]+content=["\']([^"\']+)["\'][^>]*(?:property|name)=["\'](?:og:image|twitter:image)', re.I)
+
+
+def _meta_image(html: str) -> str:
+    m = META_IMG.search(html or "")
+    return (m.group(1) or m.group(2)) if m else ""
 
 
 def download_image(url: str) -> Image.Image | None:

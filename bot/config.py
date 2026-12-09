@@ -31,15 +31,28 @@ TRUSTED_SOURCES = [
 
 # ---- Look ------------------------------------------------------------------
 TEMPLATE = (os.getenv("TEMPLATE") or "paper")          # "paper" = white newspaper card, "dark" = dark card
-# Palette: Bangladesh flag colours (green #006A4E, red #F42A41) in a light version.
-BRAND_GREEN = (os.getenv("BRAND_GREEN") or "#006A4E")         # brand name, header text, footer text
-BRAND_RED = (os.getenv("BRAND_RED") or "#F42A41")             # accent line, swipe button
-HEADER_COLOR = (os.getenv("HEADER_COLOR") or "#DCF1E7")       # header / footer bar (light green)
-PAGE_COLOR = (os.getenv("PAGE_COLOR") or "#F7FCF9")           # card background (very light mint)
-HIGHLIGHT_COLOR = (os.getenv("HIGHLIGHT_COLOR") or "#E0384A") # highlighted headline words (soft flag red)
-# Use the source article's photo (credited "Image: <outlet>"). Set to "false" to use a
-# category colour panel instead and avoid photo copyright risk.
+# Colour palette. Pick one with PALETTE, or set any single colour below to override it.
+#   header  = header/footer bar     page   = card background      primary = category pill, footer text
+#   accent  = thin line, Swipe btn  highlight = key words of the headline
+PALETTES = {
+    "flag_light": dict(header="#DCF1E7", page="#F7FCF9", primary="#006A4E", accent="#F42A41", highlight="#E0384A"),
+    "flag_bold":  dict(header="#006A4E", page="#FFFFFF", primary="#006A4E", accent="#F42A41", highlight="#D7263D"),
+    "navy":       dict(header="#0E2A47", page="#F7F9FC", primary="#0E2A47", accent="#E63946", highlight="#D62839"),
+    "classic":    dict(header="#FFFFFF", page="#FBF8F1", primary="#111111", accent="#C8102E", highlight="#C8102E"),
+}
+PALETTE = (os.getenv("PALETTE") or "navy")
+_p = PALETTES.get(PALETTE, PALETTES["flag_bold"])
+BRAND_GREEN = (os.getenv("BRAND_GREEN") or _p["primary"])
+BRAND_RED = (os.getenv("BRAND_RED") or _p["accent"])
+HEADER_COLOR = (os.getenv("HEADER_COLOR") or _p["header"])
+PAGE_COLOR = (os.getenv("PAGE_COLOR") or _p["page"])
+HIGHLIGHT_COLOR = (os.getenv("HIGHLIGHT_COLOR") or _p["highlight"])
+# Use the source article's photo (credited "Image: <outlet>"). Set to "false" to always use
+# a stock photo instead and avoid photo copyright risk.
 USE_SOURCE_PHOTOS = (os.getenv("USE_SOURCE_PHOTOS") or "true").lower() == "true"
+# When the article has no usable photo, use a stock photo (marked "প্রতীকী ছবি").
+# Works without a key (Openverse); a free Pexels key gives better photos: pexels.com/api
+PEXELS_API_KEY = (os.getenv("PEXELS_API_KEY") or "")
 
 # ---- Claude ----------------------------------------------------------------
 CLAUDE_MODEL = (os.getenv("CLAUDE_MODEL") or "claude-opus-5-5")
