@@ -70,14 +70,28 @@ def paper_post(story: dict) -> dict | None:
 
     from . import article, gnews
 
-    url, text, photo_url = None, "", ""
-    url = article.real_url(story["link"])
-    if url:
+    # Open the lead article and, if needed, the same story at the other outlets, until we
+    # have the article text and a REAL news photo. A stock photo is only the last resort.
+    url, text, photo_url, photo_source = None, "", "", ""
+    for i, c in enumerate(story["coverage"][:5]):
+        link = c.get("link") or (story["link"] if i == 0 else "")
+        if not link:
+            continue
+        u = article.real_url(link)
+        if not u:
+            continue
         try:
-            a = article.read(url)
-            text, photo_url = a["text"], a["image_url"]
+            a = article.read(u)
         except Exception as e:  # noqa: BLE001
-            print("  could not read article:", e)
+            print(f"  could not read {c['source']}:", e)
+            continue
+        url = url or u
+        if len(text) < 300 and len(a["text"]) > len(text):
+            text = a["text"]
+        if not photo_url and config.USE_SOURCE_PHOTOS and article.download_image(a["image_url"]):
+            photo_url, photo_source = a["image_url"], c["source"]
+        if len(text) >= 300 and (photo_url or not config.USE_SOURCE_PHOTOS):
+            break
     post = gnews.to_post(story)
     post.update(source=story["source"], url=url or "", highlight="", image_credit="",
                 summary_bn=post["subheadline_bn"],
@@ -99,10 +113,25 @@ def paper_post(story: dict) -> dict | None:
     elif not os.getenv("ANTHROPIC_API_KEY"):
         print("  no ANTHROPIC_API_KEY: slide 2 lists the outlets' headlines instead of a rewritten story")
 
-    post["photo_url"] = photo_url if config.USE_SOURCE_PHOTOS else ""
-    post["image_credit"] = story["source"] if post["photo_url"] else ""
+    post["photo_url"] = photo_url
+    post["image_credit"] = photo_source if photo_url else ""
     post["caption_bn"] = paper_caption(post)
     return post
+
+
+def add_sponsor(post: dict, now: datetime):
+    """At the AD_HOURS, put the next sponsor banner from brand/ads/ on this post."""
+    ads = sorted(p for p in (config.ROOT / "brand" / "ads").glob("*")
+                 if p.suffix.lower() in (".png", ".jpg", ".jpeg"))
+    if not ads or now.hour not in config.AD_HOURS:
+        return
+    turn = now.toordinal() * len(config.AD_HOURS) + config.AD_HOURS.index(now.hour)
+    ad = ads[turn % len(ads)]               # several sponsors take turns
+    sponsor = ad.stem.replace("_", " ").replace("-", " ").strip()
+    post["ad_file"] = str(ad.relative_to(config.ROOT))
+    post["sponsor"] = sponsor
+    post["caption_bn"] = post.get("caption_bn", "").rstrip() + f"\n\n📢 স্পনসর: {sponsor}"
+    print("  sponsor ad:", ad.name)
 
 
 def paper_caption(post: dict) -> str:
@@ -131,6 +160,7 @@ def generate():
     category = post["category"]
 
     slug = f"{now:%Y/%m/%d/%H}-{category}"
+    add_sponsor(post, now)
     if config.TEMPLATE == "paper":
         from .article import download_image
         from .render_paper import render_post as render_paper

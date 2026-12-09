@@ -6,7 +6,7 @@ Slide 2: header bar -> credit + headline -> story in 2-3 justified paragraphs
          -> optional sponsor banner after the first paragraph -> follow line.
 
 Your files (optional):  brand/logo.png  (shown in the header instead of the brand name text)
-                        brand/ad.png    (sponsor banner, wide, e.g. 1080x110)"""
+                        brand/ads/*.png (sponsor banners, wide, best 1080x140; shown at AD_HOURS)"""
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -83,12 +83,15 @@ def header(img: Image.Image, category_bn: str):
     draw_text(d, (W - PAD - 22, 61), category_bn, f, "white", anchor="rm")
 
 
-def sponsor_banner() -> Image.Image | None:
-    ad = BRAND_DIR / "ad.png"
-    if not ad.exists():
+def sponsor_banner(post: dict, slide: int) -> Image.Image | None:
+    """The ad chosen for this post (post["ad_file"]), if this slide shows ads."""
+    if not post.get("ad_file") or slide not in config.AD_SLIDES:
         return None
-    im = Image.open(ad).convert("RGB")
-    return im.resize((W, int(im.height * W / im.width)))
+    path = config.ROOT / post["ad_file"]
+    if not path.exists():
+        return None
+    im = Image.open(path).convert("RGB")
+    return im.resize((W, int(im.height * W / im.width)), Image.LANCZOS)
 
 
 def highlighted_lines(d, headline: str, highlight: str, max_w: int, max_h: int):
@@ -195,7 +198,7 @@ def render_cover(post: dict, photo: Image.Image | None, path: Path):
         y += slh
     y += 18
 
-    ad = sponsor_banner()
+    ad = sponsor_banner(post, 1)
     photo_bottom = H - (ad.height if ad else 0)
     ph = photo_bottom - y
     panel = bottom_shade(cover_crop(photo, W, ph)) if photo else placeholder(W, ph, post["category"])
@@ -244,7 +247,7 @@ def render_story(post: dict, path: Path):
         y += hlh
     y += 24
 
-    ad = sponsor_banner()
+    ad = sponsor_banner(post, 2)
     ad_h = (ad.height + 50) if ad else 0
     footer_h = 90
     paras = post["body_bn"][:3]

@@ -48,7 +48,8 @@ HASHTAGS = {
     "education": ["শিক্ষা", "সংবাদ"],
 }
 
-ITEM_IN_DESC = re.compile(r'<a [^>]*>(.*?)</a>(?:&nbsp;|\s|\xa0)*<font[^>]*>(.*?)</font>', re.S)
+ITEM_IN_DESC = re.compile(r'<a\b([^>]*)>(.*?)</a>(?:&nbsp;|\s|\xa0)*<font[^>]*>(.*?)</font>', re.S)
+HREF = re.compile(r'href="([^"]*)"')
 TOKEN = re.compile(r"[ঀ-৿A-Za-z0-9]+")
 UA = {"User-Agent": "Mozilla/5.0 (news-card-bot)"}
 
@@ -79,12 +80,14 @@ def parse_feed(xml_text: str, category: str) -> list[dict]:
         except (TypeError, ValueError):
             published = datetime.now(timezone.utc)
         # Same story from other outlets, listed inside the description
-        coverage = [{"source": source, "title": title}]
-        for t, s in ITEM_IN_DESC.findall(item.findtext("description") or ""):
+        coverage = [{"source": source, "title": title, "link": item.findtext("link")}]
+        for attrs, t, s in ITEM_IN_DESC.findall(item.findtext("description") or ""):
+            m = HREF.search(attrs)
+            link = m.group(1) if m else ""
             t, s = _clean(t), _clean(s)
             t = _strip_source(t, s)
             if s and s not in {c["source"] for c in coverage}:
-                coverage.append({"source": s, "title": t})
+                coverage.append({"source": s, "title": t, "link": html.unescape(link or "")})
         stories.append({"category": category, "headline_bn": title, "source": source,
                         "link": item.findtext("link"), "published": published, "coverage": coverage})
     return stories

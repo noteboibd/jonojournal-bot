@@ -15,13 +15,15 @@ UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.3
 def real_url(google_news_link: str) -> str | None:
     if "news.google.com" not in (google_news_link or ""):
         return google_news_link
-    try:
-        from googlenewsdecoder import gnewsdecoder
-        res = gnewsdecoder(google_news_link, interval=1)
-        return res.get("decoded_url") if res.get("status") else None
-    except Exception as e:  # noqa: BLE001
-        print("decode failed:", e)
-        return None
+    from googlenewsdecoder import gnewsdecoder
+    for attempt in range(2):
+        try:
+            res = gnewsdecoder(google_news_link, interval=1 + attempt * 2)
+            if res.get("status"):
+                return res.get("decoded_url")
+        except Exception as e:  # noqa: BLE001
+            print("decode failed:", e)
+    return None
 
 
 def read(url: str) -> dict:
@@ -48,14 +50,24 @@ def _meta_image(html: str) -> str:
     return (m.group(1) or m.group(2)) if m else ""
 
 
+_CACHE: dict[str, Image.Image] = {}
+NOT_A_PHOTO = re.compile(r"logo|placeholder|default[-_]?(?:image|img|og)|no[-_]?image|favicon|banner|icon", re.I)
+
+
 def download_image(url: str) -> Image.Image | None:
-    if not url:
+    """The article's real photo, or None if it is missing, tiny, or a site logo/placeholder."""
+    if not url or NOT_A_PHOTO.search(url.split("?")[0]):
         return None
+    if url in _CACHE:
+        return _CACHE[url]
     try:
         r = requests.get(url, headers=UA, timeout=30)
         r.raise_for_status()
         img = Image.open(io.BytesIO(r.content)).convert("RGB")
-        return img if img.width >= 400 else None   # skip logos / tiny thumbnails
     except Exception as e:  # noqa: BLE001
         print("image download failed:", e)
         return None
+    if img.width < 500 or img.height < 280 or not 0.6 <= img.width / img.height <= 2.6:
+        return None   # logo, thumbnail or odd banner
+    _CACHE[url] = img
+    return img

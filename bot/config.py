@@ -54,6 +54,13 @@ USE_SOURCE_PHOTOS = (os.getenv("USE_SOURCE_PHOTOS") or "true").lower() == "true"
 # Works without a key (Openverse); a free Pexels key gives better photos: pexels.com/api
 PEXELS_API_KEY = (os.getenv("PEXELS_API_KEY") or "")
 
+# ---- Sponsor ads ------------------------------------------------------------
+# Put ad banners in brand/ads/ (wide image, best 1080 x 140 px, PNG or JPG). The file name is
+# the sponsor's name shown in the caption, e.g. brand/ads/Walton.png -> "স্পনসর: Walton".
+# Several files = they take turns. No files = no ads.
+AD_HOURS = [int(h) for h in (os.getenv("AD_HOURS") or "11,16,21").split(",") if h.strip().isdigit()]  # Dhaka time
+AD_SLIDES = [int(x) for x in (os.getenv("AD_SLIDES") or "1,2").split(",") if x.strip().isdigit()]  # which slides
+
 # ---- Claude ----------------------------------------------------------------
 CLAUDE_MODEL = (os.getenv("CLAUDE_MODEL") or "claude-opus-5-5")
 CLAUDE_EFFORT = (os.getenv("CLAUDE_EFFORT") or "high")
