@@ -92,6 +92,9 @@ assert len(SCHEDULE) == 24 and all(c in CATEGORIES for c in SCHEDULE)
 IG_USER_ID = (os.getenv("IG_USER_ID") or "")
 IG_ACCESS_TOKEN = (os.getenv("IG_ACCESS_TOKEN") or "")
 GRAPH_VERSION = (os.getenv("GRAPH_VERSION") or "v23.0")
+# Also post to the Facebook Page (same token; it needs the pages_manage_posts permission).
+FACEBOOK_POST = (os.getenv("FACEBOOK_POST") or "true").lower() == "true"
+FB_PAGE_ID = (os.getenv("FB_PAGE_ID") or "")   # optional: found automatically from the token
 MAX_HASHTAGS = 5   # Instagram now allows at most 5 hashtags per post
 
 # Public base URL where posts/ images can be downloaded by Instagram.

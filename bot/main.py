@@ -164,14 +164,29 @@ def publish():
         return
     post = json.loads(config.PENDING_FILE.read_text(encoding="utf-8"))
     caption = build_caption(post)
-    media_id = None
+    media_id = fb_id = None
+    errors: list[str] = []
     if config.IG_USER_ID and config.IG_ACCESS_TOKEN:
         base = config.public_image_base()
         if not base:
             raise SystemExit("No public image URL: set PUBLIC_IMAGE_BASE or run inside GitHub Actions.")
         urls = [f"{base}/{p}" for p in post["images"]]
-        media_id = publish_carousel(urls, caption)
-        print("Published to Instagram, media id", media_id)
+        try:
+            media_id = publish_carousel(urls, caption)
+            print("Published to Instagram, media id", media_id)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"Instagram: {e}")
+        if config.FACEBOOK_POST:
+            from .facebook import publish_photos
+            try:
+                fb_id = publish_photos(urls, caption)
+                print("Published to Facebook, post id", fb_id)
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"Facebook: {e}")
+        for err in errors:
+            print("FAILED", err)
+        if not media_id and not fb_id:
+            raise SystemExit("Nothing was published.")
     else:
         print("DRY RUN (no IG_USER_ID / IG_ACCESS_TOKEN). Caption would be:\n" + caption)
 
@@ -183,9 +198,12 @@ def publish():
         "sources": [s["url"] for s in post["sources"]],
         "images": post["images"],
         "instagram_id": media_id,
+        "facebook_id": fb_id,
     })
     save_json(config.STATE_FILE, history[-500:])
     config.PENDING_FILE.unlink()
+    if errors:   # one of the two failed: mark the run red so you notice (the other one was posted)
+        raise SystemExit("Posted only partly: " + " | ".join(errors))
 
 
 def demo():
