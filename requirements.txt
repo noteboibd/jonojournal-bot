@@ -1,0 +1,5 @@
+anthropic>=2.18
+pillow>=11
+requests>=2.31
+googlenewsdecoder>=0.2
+trafilatura>=2.0

@@ -1,0 +1,207 @@
+"""Hourly pipeline.
+
+  python -m bot.main generate   # pick category -> research + fact-check -> 2 images -> state/pending.json
+  python -m bot.main publish    # post pending.json to Instagram, record it in state/history.json
+  python -m bot.main demo       # render sample images only (no API calls), for checking the design
+  python -m bot.main check      # test the Google News feeds (free mode)
+
+Between generate and publish the GitHub workflow commits the images so they get a public URL."""
+import json
+import sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from . import config
+from .render import render_post
+
+MAX_ATTEMPTS = 2   # try a second story if the first fails fact-check
+
+
+def load_history() -> list[dict]:
+    if config.STATE_FILE.exists():
+        return json.loads(config.STATE_FILE.read_text(encoding="utf-8"))
+    return []
+
+
+def save_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def claude_post(category: str, recent: list[str]) -> dict | None:
+    
+    rejected = []
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        post = research_story(category, recent, avoid=rejected)
+        ok, why = passes_quality_gate(post)
+        print(f"attempt {attempt}: {post.get('headline_bn')!r} -> {why}")
+        if ok:
+            return post
+        rejected.append(post.get("headline_bn") or "(empty)")
+    return None
+
+
+def gnews_post(category: str, recent: list[str]) -> dict | None:
+    from . import gnews
+
+    # This hour's category first; if it has nothing new and verified, try the others.
+    order = [category] + [c for c in dict.fromkeys(config.SCHEDULE) if c != category]
+    for cat in order:
+        try:
+            ranked = gnews.rank_stories(cat, recent)
+        except Exception as e:  # noqa: BLE001  (one broken feed must not stop the run)
+            print(f"{cat}: feed error {e}")
+            continue
+        if not ranked:
+            print(f"{cat}: nothing new with {config.MIN_SOURCES}+ outlets")
+        for story in ranked[:3]:
+            print(f"{cat}: {story['headline_bn']!r} ({story['source']}, {len(story['coverage'])} outlets)")
+            if config.TEMPLATE != "paper":
+                return gnews.to_post(story)
+            post = paper_post(story)
+            if post:
+                return post
+    return None
+
+
+def paper_post(story: dict) -> dict | None:
+    """Newspaper template: open the original article, get its photo, rewrite the text."""
+    import os
+
+    from . import article, gnews
+
+    url, text, photo_url = None, "", ""
+    url = article.real_url(story["link"])
+    if url:
+        try:
+            a = article.read(url)
+            text, photo_url = a["text"], a["image_url"]
+        except Exception as e:  # noqa: BLE001
+            print("  could not read article:", e)
+    post = gnews.to_post(story)
+    post.update(source=story["source"], url=url or "", highlight="", image_credit="",
+                summary_bn=post["subheadline_bn"],
+                body_bn=[f"{c['source']}: {c['title']}" for c in story["coverage"][:4]])
+
+    if os.getenv("ANTHROPIC_API_KEY") and len(text) > 300:
+        from .rewrite import rewrite
+        try:
+            r = rewrite(story, text)
+        except Exception as e:  # noqa: BLE001
+            print("  rewrite failed:", e)
+            r = None
+        if r is None:
+            print("  skipped: article not usable")
+            return None
+        post.update(headline_bn=r["headline_bn"], highlight=r["highlight"], summary_bn=r["summary_bn"],
+                    body_bn=r["body_bn"], teaser_bn=r["teaser_bn"],
+                    hashtags=r["hashtags"] + post["hashtags"])
+    elif not os.getenv("ANTHROPIC_API_KEY"):
+        print("  no ANTHROPIC_API_KEY: slide 2 lists the outlets' headlines instead of a rewritten story")
+
+    post["photo_url"] = photo_url if config.USE_SOURCE_PHOTOS else ""
+    post["image_credit"] = story["source"] if post["photo_url"] else ""
+    post["caption_bn"] = paper_caption(post)
+    return post
+
+
+def paper_caption(post: dict) -> str:
+    teaser = post.get("teaser_bn") or post["headline_bn"]
+    others = [c["source"] for c in post.get("coverage", [])[1:]]
+    lines = [teaser, "", "বিস্তারিত পড়ুন পরের স্লাইডে 👉", "",
+             f"{config.BRAND_NAME} | {config.BRAND_TAGLINE}", f"Follow {config.BRAND_HANDLE} for more!", ""]
+    lines.append(f"সূত্র: {post['source']}" + (f" (আরও প্রকাশ করেছে: {', '.join(others)})" if others else ""))
+    if post.get("url"):
+        lines.append(f"Source: {post['url']}")
+    return "\n".join(lines)
+
+
+def generate():
+    now = datetime.now(ZoneInfo(config.TIMEZONE))
+    category = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else config.SCHEDULE[now.hour]
+    history = load_history()
+    recent = [h["headline"] for h in history[-100:]]
+    print(f"[{now:%Y-%m-%d %H:%M}] mode = {config.SOURCE_MODE}, category = {category}")
+
+    post = (claude_post if config.SOURCE_MODE == "claude" else gnews_post)(category, recent)
+    if not post:
+        print("No verified story this hour; skipping (better than posting something wrong).")
+        config.PENDING_FILE.unlink(missing_ok=True)
+        return
+    category = post["category"]
+
+    slug = f"{now:%Y/%m/%d/%H}-{category}"
+    if config.TEMPLATE == "paper":
+        from .article import download_image
+        from .render_paper import render_post as render_paper
+
+        if "body_bn" not in post:   # posts from the AI (claude) mode
+            post.update(summary_bn=post.get("subheadline_bn", ""), body_bn=post["key_points_bn"],
+                        source=post["sources"][0]["name"], highlight=post.get("highlight", ""))
+        photo = download_image(post.get("photo_url", ""))
+        images = render_paper(post, slug, photo)
+    else:
+        images = render_post(post, slug)
+    post["slug"] = slug
+    post["images"] = [str(p.relative_to(config.ROOT)) for p in images]
+    save_json(config.PENDING_FILE, post)
+    print("Saved", post["images"])
+
+
+def publish():
+    from .instagram import build_caption, publish_carousel
+
+    if not config.PENDING_FILE.exists():
+        print("Nothing pending.")
+        return
+    post = json.loads(config.PENDING_FILE.read_text(encoding="utf-8"))
+    caption = build_caption(post)
+    media_id = None
+    if config.IG_USER_ID and config.IG_ACCESS_TOKEN:
+        base = config.public_image_base()
+        if not base:
+            raise SystemExit("No public image URL: set PUBLIC_IMAGE_BASE or run inside GitHub Actions.")
+        urls = [f"{base}/{p}" for p in post["images"]]
+        media_id = publish_carousel(urls, caption)
+        print("Published to Instagram, media id", media_id)
+    else:
+        print("DRY RUN (no IG_USER_ID / IG_ACCESS_TOKEN). Caption would be:\n" + caption)
+
+    history = load_history()
+    history.append({
+        "time": datetime.now(ZoneInfo(config.TIMEZONE)).isoformat(timespec="minutes"),
+        "category": post["category"],
+        "headline": post["headline_bn"],
+        "sources": [s["url"] for s in post["sources"]],
+        "images": post["images"],
+        "instagram_id": media_id,
+    })
+    save_json(config.STATE_FILE, history[-500:])
+    config.PENDING_FILE.unlink()
+
+
+def demo():
+    sample = {
+        "category": "technology",
+        "headline_bn": "দেশে 5G সেবার পরীক্ষামূলক কার্যক্রম শুরু, প্রথম ধাপে আট বিভাগীয় শহর",
+        "subheadline_bn": "নিয়ন্ত্রক সংস্থা জানিয়েছে, আগামী বছরের মধ্যে জেলা শহরগুলোতেও এই সেবা পৌঁছাবে।",
+        "key_points_bn": [
+            "প্রথম ধাপে ঢাকা, চট্টগ্রামসহ আটটি বিভাগীয় শহরে সেবা মিলবে",
+            "গ্রাহকদের নতুন সিম কিনতে হবে না, তবে ফাইভজি সমর্থিত ফোন লাগবে",
+            "প্যাকেজের দাম এখনো চূড়ান্ত হয়নি বলে জানিয়েছে অপারেটররা",
+            "এটি নমুনা তথ্য: ডিজাইন দেখার জন্য তৈরি, সত্যিকারের খবর নয়",
+        ],
+        "sources": [{"name": "BBC বাংলা", "url": "https://example.com"},
+                    {"name": "The Daily Star", "url": "https://example.org"}],
+    }
+    for p in render_post(sample, "demo"):
+        print("wrote", p)
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "generate"
+    if cmd == "check":
+        from .gnews import check_feeds
+        check_feeds()
+    else:
+        {"generate": generate, "publish": publish, "demo": demo}[cmd]()
