@@ -1,0 +1,99 @@
+name: Hourly Bangla news post
+
+on:
+  schedule:
+    - cron: "7 * * * *"        # every hour at minute 7 (UTC; the bot uses Dhaka time internally)
+  workflow_dispatch:
+    inputs:
+      category:
+        description: "Optional category override (national, international, business, technology, sports, entertainment, health, science, environment, education)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: news-bot
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libraqm0 libfribidi0 libharfbuzz0b
+          pip install -r requirements.txt
+
+      - name: Test news feeds
+        run: python -m bot.main check
+
+      - name: 1-3. Collect news, cross-check outlets, draw images
+        env:
+          SOURCE_MODE: ${{ vars.SOURCE_MODE || 'gnews' }}       # gnews = free, claude = paid AI mode
+          MIN_SOURCES: ${{ vars.MIN_SOURCES || '2' }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}  # optional in gnews mode: enables the rewrite
+          TEMPLATE: ${{ vars.TEMPLATE || 'paper' }}            # paper = white newspaper card, dark = dark card
+          USE_SOURCE_PHOTOS: ${{ vars.USE_SOURCE_PHOTOS || 'true' }}
+          REWRITE_MODEL: ${{ vars.REWRITE_MODEL }}
+          HEADER_COLOR: ${{ vars.HEADER_COLOR }}
+          PAGE_COLOR: ${{ vars.PAGE_COLOR }}
+          BRAND_GREEN: ${{ vars.BRAND_GREEN }}
+          BRAND_RED: ${{ vars.BRAND_RED }}
+          HIGHLIGHT_COLOR: ${{ vars.HIGHLIGHT_COLOR }}
+          BRAND_NAME: ${{ vars.BRAND_NAME }}
+          BRAND_HANDLE: ${{ vars.BRAND_HANDLE }}
+          BRAND_TAGLINE: ${{ vars.BRAND_TAGLINE }}
+          CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
+        run: python -m bot.main generate ${{ inputs.category }}
+
+      - name: Keep images for review (7 days)
+        if: hashFiles('state/pending.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: post-images
+          path: posts/
+          retention-days: 7
+
+      # Instagram needs a public URL for each image. We force-push only this hour's
+      # images to a separate branch, so the main branch history stays small.
+      - name: Host images on the ig-images branch
+        id: host
+        if: hashFiles('state/pending.json') != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TMP=$(mktemp -d)
+          cp -r posts "$TMP/"
+          cd "$TMP"
+          git init -q -b ig-images
+          git add .
+          git -c user.name=news-bot -c user.email=bot@users.noreply.github.com commit -q -m "images $(date -u +%FT%H)"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ig-images
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          sleep 10
+
+      - name: 4. Publish to Instagram
+        if: hashFiles('state/pending.json') != ''
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IMAGES_COMMIT_SHA: ${{ steps.host.outputs.sha }}
+        run: python -m bot.main publish
+
+      - name: Save history
+        if: always()
+        run: |
+          git config user.name news-bot
+          git config user.email bot@users.noreply.github.com
+          git add state/history.json 2>/dev/null || true
+          git diff --cached --quiet || (git commit -q -m "post $(date -u +%FT%H:%M)" && git pull -q --rebase && git push -q)
