@@ -50,8 +50,10 @@ HIGHLIGHT_COLOR = (os.getenv("HIGHLIGHT_COLOR") or _p["highlight"])
 # Use the source article's photo (credited "Image: <outlet>"). Set to "false" to always use
 # a stock photo instead and avoid photo copyright risk.
 USE_SOURCE_PHOTOS = (os.getenv("USE_SOURCE_PHOTOS") or "true").lower() == "true"
-# When the article has no usable photo, use a stock photo (marked "প্রতীকী ছবি").
-# Works without a key (Openverse); a free Pexels key gives better photos: pexels.com/api
+# Every post uses a real photo from the news outlets; a story with no photo is skipped and
+# the next story is used. STOCK_PHOTOS=true would instead allow a stock photo (marked
+# "প্রতীকী ছবি") as the last resort. A free Pexels key gives better stock photos: pexels.com/api
+STOCK_PHOTOS = (os.getenv("STOCK_PHOTOS") or "false").lower() == "true"
 PEXELS_API_KEY = (os.getenv("PEXELS_API_KEY") or "")
 
 # ---- Sponsor ads ------------------------------------------------------------

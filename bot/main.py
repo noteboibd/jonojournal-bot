@@ -17,6 +17,9 @@ from .render import render_post
 MAX_ATTEMPTS = 2   # try a second story if the first fails fact-check
 
 
+RECENT_PHOTOS: set[str] = set()   # photos used lately: a repeated one is a site's default image
+
+
 def load_history() -> list[dict]:
     if config.STATE_FILE.exists():
         return json.loads(config.STATE_FILE.read_text(encoding="utf-8"))
@@ -54,7 +57,7 @@ def gnews_post(category: str, recent: list[str]) -> dict | None:
             continue
         if not ranked:
             print(f"{cat}: nothing new with {config.MIN_SOURCES}+ outlets")
-        for story in ranked[:3]:
+        for story in ranked[:6]:
             print(f"{cat}: {story['headline_bn']!r} ({story['source']}, {len(story['coverage'])} outlets)")
             if config.TEMPLATE != "paper":
                 return gnews.to_post(story)
@@ -88,30 +91,42 @@ def paper_post(story: dict) -> dict | None:
         url = url or u
         if len(text) < 300 and len(a["text"]) > len(text):
             text = a["text"]
-        if not photo_url and config.USE_SOURCE_PHOTOS and article.download_image(a["image_url"]):
+        if (not photo_url and config.USE_SOURCE_PHOTOS and a["image_url"] not in RECENT_PHOTOS
+                and article.download_image(a["image_url"])):
             photo_url, photo_source = a["image_url"], c["source"]
         if len(text) >= 300 and (photo_url or not config.USE_SOURCE_PHOTOS):
             break
     post = gnews.to_post(story)
-    post.update(source=story["source"], url=url or "", highlight="", image_credit="",
-                summary_bn=post["subheadline_bn"],
-                body_bn=[f"{c['source']}: {c['title']}" for c in story["coverage"][:4]])
+    if len(text) < 300:
+        print("  skipped: could not read the article")
+        return None
+    if not photo_url and not config.STOCK_PHOTOS:
+        print("  skipped: no real photo at any outlet")
+        return None
+    post.update(source=story["source"], url=url or "", highlight="", image_credit="")
 
-    if os.getenv("ANTHROPIC_API_KEY") and len(text) > 300:
+    r = None
+    if os.getenv("ANTHROPIC_API_KEY"):
         from .rewrite import rewrite
         try:
             r = rewrite(story, text)
+            if r is None:
+                print("  skipped: Claude says the article is not a usable news story")
+                return None
         except Exception as e:  # noqa: BLE001
-            print("  rewrite failed:", e)
-            r = None
-        if r is None:
-            print("  skipped: article not usable")
-            return None
+            print("  rewrite failed, using the free summary:", e)
+    if r:
         post.update(headline_bn=r["headline_bn"], highlight=r["highlight"], summary_bn=r["summary_bn"],
                     body_bn=r["body_bn"], teaser_bn=r["teaser_bn"], image_query_en=r.get("image_query_en", ""),
                     hashtags=r["hashtags"] + post["hashtags"])
-    elif not os.getenv("ANTHROPIC_API_KEY"):
-        print("  no ANTHROPIC_API_KEY: slide 2 lists the outlets' headlines instead of a rewritten story")
+    else:
+        from .summary import summarize
+        sm = summarize(text)
+        if not sm:
+            print("  skipped: article too short for a summary")
+            return None
+        _, paras = sm
+        post.update(summary_bn=post["subheadline_bn"], body_bn=paras)   # e.g. "প্রথম আলোসহ ৪টি সংবাদমাধ্যমে প্রকাশিত"
 
     post["photo_url"] = photo_url
     post["image_credit"] = photo_source if photo_url else ""
@@ -150,6 +165,7 @@ def generate():
     category = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else config.SCHEDULE[now.hour]
     history = load_history()
     recent = [h["headline"] for h in history[-100:]]
+    RECENT_PHOTOS.update(h["photo_url"] for h in history[-200:] if h.get("photo_url"))
     print(f"[{now:%Y-%m-%d %H:%M}] mode = {config.SOURCE_MODE}, category = {category}")
 
     post = (claude_post if config.SOURCE_MODE == "claude" else gnews_post)(category, recent)
@@ -169,7 +185,7 @@ def generate():
             post.update(summary_bn=post.get("subheadline_bn", ""), body_bn=post["key_points_bn"],
                         source=post["sources"][0]["name"], highlight=post.get("highlight", ""))
         photo = download_image(post.get("photo_url", ""))
-        if photo is None:   # no usable article photo -> stock photo, marked "প্রতীকী ছবি"
+        if photo is None and config.STOCK_PHOTOS:   # last resort: stock photo, marked "প্রতীকী ছবি"
             from .stock import find_photo
             found = find_photo(post)
             if found:
@@ -229,6 +245,7 @@ def publish():
         "images": post["images"],
         "instagram_id": media_id,
         "facebook_id": fb_id,
+        "photo_url": post.get("photo_url", ""),
     })
     save_json(config.STATE_FILE, history[-500:])
     config.PENDING_FILE.unlink()

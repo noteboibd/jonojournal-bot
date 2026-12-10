@@ -51,7 +51,8 @@ def _meta_image(html: str) -> str:
 
 
 _CACHE: dict[str, Image.Image] = {}
-NOT_A_PHOTO = re.compile(r"logo|placeholder|default[-_]?(?:image|img|og)|no[-_]?image|favicon|banner|icon", re.I)
+NOT_A_PHOTO = re.compile(r"logo|placeholder|default|no[-_]?image|favicon|banner|icon|"
+                         r"social[-_]?(?:share|image)|share[-_]?(?:image|img)|fallback", re.I)
 
 
 def download_image(url: str) -> Image.Image | None:
