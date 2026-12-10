@@ -104,6 +104,28 @@ def is_trusted(source: str) -> bool:
     return any(t.lower().replace(" ", "") in s for t in config.TRUSTED_SOURCES)
 
 
+def is_blocked(source: str) -> bool:
+    s = source.lower().replace(" ", "")
+    return any(b.lower().replace(" ", "") in s for b in config.BLOCKED_SOURCES)
+
+
+def lead_with_trusted(s: dict) -> dict | None:
+    """Drop blocked outlets and put trusted ones first; the first trusted outlet's headline,
+    link and name become the story's. None if no trusted outlet (with TRUSTED_ONLY)."""
+    coverage = [c for c in s["coverage"] if c["source"] and not is_blocked(c["source"])]
+    trusted = [c for c in coverage if is_trusted(c["source"])]
+    if config.TRUSTED_ONLY and not trusted:
+        return None
+    coverage = trusted + [c for c in coverage if c not in trusted]
+    if not coverage:
+        return None
+    lead = coverage[0]
+    if not lead.get("link") and lead["source"] == s["source"]:
+        lead["link"] = s["link"]
+    return {**s, "coverage": coverage, "source": lead["source"], "headline_bn": lead["title"] or s["headline_bn"],
+            "link": lead.get("link") or s["link"]}
+
+
 def rank_stories(category: str, recent_headlines: list[str], stories: list[dict] | None = None) -> list[dict]:
     """Usable stories, best first: reported by MIN_SOURCES+ outlets, fresh, not posted before."""
     stories = fetch(category) if stories is None else stories
@@ -111,6 +133,9 @@ def rank_stories(category: str, recent_headlines: list[str], stories: list[dict]
     cutoff = now - timedelta(hours=config.MAX_AGE_HOURS)
     scored = []
     for s in stories:
+        s = lead_with_trusted(s)
+        if s is None:
+            continue
         n_sources = len({c["source"] for c in s["coverage"]})
         if s["published"] < cutoff or n_sources < config.MIN_SOURCES:
             continue

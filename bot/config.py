@@ -29,6 +29,12 @@ TRUSTED_SOURCES = [
     "বণিক বার্তা", "সময়", "যমুনা", "চ্যানেল ২৪", "একাত্তর", "এনটিভি", "NTV", "আরটিভি",
 ]
 
+# Only use stories that at least one trusted outlet above has published; its headline,
+# article and photo are used first. Set TRUSTED_ONLY=false to allow any outlet.
+TRUSTED_ONLY = (os.getenv("TRUSTED_ONLY") or "true").lower() == "true"
+# Never use these (machine-translated or low-quality sites).
+BLOCKED_SOURCES = ["Vietnam.vn", "vietnam.vn", "MSN", "Dailyhunt", "NewsBreak"]
+
 # ---- Look ------------------------------------------------------------------
 TEMPLATE = (os.getenv("TEMPLATE") or "paper")          # "paper" = white newspaper card, "dark" = dark card
 # Colour palette. Pick one with PALETTE, or set any single colour below to override it.

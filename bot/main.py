@@ -134,19 +134,24 @@ def paper_post(story: dict) -> dict | None:
     return post
 
 
-def add_sponsor(post: dict, now: datetime):
-    """At the AD_HOURS, put the next sponsor banner from brand/ads/ on this post."""
+def add_sponsor(post: dict, now: datetime, history: list[dict]):
+    """Give the day its AD_HOURS-many sponsor posts. An ad slot that was missed (GitHub ran
+    late, or no story that hour) is made up with the next post, so the day still gets all of them."""
     ads = sorted(p for p in (config.ROOT / "brand" / "ads").glob("*")
                  if p.suffix.lower() in (".png", ".jpg", ".jpeg"))
-    if not ads or now.hour not in config.AD_HOURS:
+    if not ads:
         return
-    turn = now.toordinal() * len(config.AD_HOURS) + config.AD_HOURS.index(now.hour)
-    ad = ads[turn % len(ads)]               # several sponsors take turns
+    today = now.date().isoformat()
+    done = sum(1 for h in history if h.get("sponsor") and h.get("time", "").startswith(today))
+    due = sum(1 for h in config.AD_HOURS if h <= now.hour)
+    if done >= due:
+        return
+    ad = ads[(now.toordinal() * len(config.AD_HOURS) + done) % len(ads)]   # sponsors take turns
     sponsor = ad.stem.replace("_", " ").replace("-", " ").strip()
     post["ad_file"] = str(ad.relative_to(config.ROOT))
     post["sponsor"] = sponsor
     post["caption_bn"] = post.get("caption_bn", "").rstrip() + f"\n\n📢 স্পনসর: {sponsor}"
-    print("  sponsor ad:", ad.name)
+    print(f"  sponsor ad {done + 1} of {len(config.AD_HOURS)} today:", ad.name)
 
 
 def paper_caption(post: dict) -> str:
@@ -176,7 +181,7 @@ def generate():
     category = post["category"]
 
     slug = f"{now:%Y/%m/%d/%H}-{category}"
-    add_sponsor(post, now)
+    add_sponsor(post, now, history)
     if config.TEMPLATE == "paper":
         from .article import download_image
         from .render_paper import render_post as render_paper
@@ -245,6 +250,7 @@ def publish():
         "images": post["images"],
         "instagram_id": media_id,
         "facebook_id": fb_id,
+        "sponsor": post.get("sponsor", ""),
         "photo_url": post.get("photo_url", ""),
     })
     save_json(config.STATE_FILE, history[-500:])
