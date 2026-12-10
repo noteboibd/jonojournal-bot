@@ -7,6 +7,7 @@
 
 Between generate and publish the GitHub workflow commits the images so they get a public URL."""
 import json
+import os
 import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -17,6 +18,7 @@ from .render import render_post
 MAX_ATTEMPTS = 2   # try a second story if the first fails fact-check
 
 
+DECODES_LEFT = 3   # Google link decodes allowed per run (Google blocks more)
 RECENT_PHOTOS: set[str] = set()   # photos used lately: a repeated one is a site's default image
 
 
@@ -48,8 +50,13 @@ def gnews_post(category: str, recent: list[str]) -> dict | None:
     from . import gnews
 
     # This hour's category first; if it has nothing new and verified, try the others.
+    import time
+    deadline = time.time() + 9 * 60          # give up after 9 minutes rather than run forever
     order = [category] + [c for c in dict.fromkeys(config.SCHEDULE) if c != category]
     for cat in order:
+        if time.time() > deadline:
+            print("Time limit reached.")
+            break
         try:
             ranked = gnews.rank_stories(cat, recent)
         except Exception as e:  # noqa: BLE001  (one broken feed must not stop the run)
@@ -73,27 +80,35 @@ def paper_post(story: dict) -> dict | None:
 
     from . import article, gnews
 
-    # Open the lead article and, if needed, the same story at the other outlets, until we
-    # have the article text and a REAL news photo. A stock photo is only the last resort.
+    # Find the story on the outlets' own websites (via their RSS feeds; Google's links are only
+    # a last resort because Google blocks GitHub after a few requests). Stop as soon as we have
+    # the article text and a REAL news photo.
+    from . import publisher
+    global DECODES_LEFT
     url, text, photo_url, photo_source = None, "", "", ""
     for i, c in enumerate(story["coverage"][:5]):
-        link = c.get("link") or (story["link"] if i == 0 else "")
-        if not link:
-            continue
-        u = article.real_url(link)
+        item = publisher.find(c["source"], c["title"])
+        u = item["link"] if item else None
+        if not u and DECODES_LEFT > 0 and (c.get("link") or i == 0):
+            DECODES_LEFT -= 1
+            u = article.real_url(c.get("link") or story["link"])
         if not u:
+            print(f"  {c['source']}: article not found")
             continue
         try:
             a = article.read(u)
         except Exception as e:  # noqa: BLE001
-            print(f"  could not read {c['source']}:", e)
-            continue
+            print(f"  {c['source']}: could not read the page ({e})")
+            a = {"text": "", "image_url": ""}
+        if item and len(item["text"]) > len(a["text"]):
+            a["text"] = item["text"]               # some feeds carry the whole article
+        img = a["image_url"] or (item["image"] if item else "")
         url = url or u
         if len(text) < 300 and len(a["text"]) > len(text):
             text = a["text"]
-        if (not photo_url and config.USE_SOURCE_PHOTOS and a["image_url"] not in RECENT_PHOTOS
-                and article.download_image(a["image_url"])):
-            photo_url, photo_source = a["image_url"], c["source"]
+        if (not photo_url and config.USE_SOURCE_PHOTOS and img and img not in RECENT_PHOTOS
+                and article.download_image(img)):
+            photo_url, photo_source = img, c["source"]
         if len(text) >= 300 and (photo_url or not config.USE_SOURCE_PHOTOS):
             break
     post = gnews.to_post(story)
@@ -169,6 +184,14 @@ def generate():
     now = datetime.now(ZoneInfo(config.TIMEZONE))
     category = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else config.SCHEDULE[now.hour]
     history = load_history()
+    # The schedule runs twice an hour because GitHub often skips or delays runs; post only
+    # if the last post is 40+ minutes old (manual runs always post).
+    if history and os.getenv("GITHUB_EVENT_NAME") == "schedule":
+        last = datetime.fromisoformat(history[-1]["time"])
+        if (now - last).total_seconds() < 40 * 60:
+            print(f"Last post was at {last:%H:%M}; waiting for the next slot.")
+            config.PENDING_FILE.unlink(missing_ok=True)
+            return
     recent = [h["headline"] for h in history[-100:]]
     RECENT_PHOTOS.update(h["photo_url"] for h in history[-200:] if h.get("photo_url"))
     print(f"[{now:%Y-%m-%d %H:%M}] mode = {config.SOURCE_MODE}, category = {category}")

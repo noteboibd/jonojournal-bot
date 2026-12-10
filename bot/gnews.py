@@ -74,6 +74,9 @@ def parse_feed(xml_text: str, category: str) -> list[dict]:
     for item in ET.fromstring(xml_text).iter("item"):
         source_el = item.find("source")
         source = (source_el.text or "").strip() if source_el is not None else ""
+        if source_el is not None:
+            from .publisher import remember_homepage
+            remember_homepage(source, source_el.get("url", ""))
         title = _strip_source(_clean(item.findtext("title")), source)
         try:
             published = parsedate_to_datetime(item.findtext("pubDate"))
@@ -94,8 +97,14 @@ def parse_feed(xml_text: str, category: str) -> list[dict]:
 
 
 def fetch(category: str) -> list[dict]:
-    r = requests.get(FEEDS[category], headers=UA, timeout=30)
+    import time
+    for attempt in range(3):          # Google answers 429 when asked too often: wait and retry
+        r = requests.get(FEEDS[category], headers=UA, timeout=30)
+        if r.status_code != 429:
+            break
+        time.sleep(20 * (attempt + 1))
     r.raise_for_status()
+    time.sleep(2)                     # be gentle with Google between feeds
     return parse_feed(r.text, category)
 
 
