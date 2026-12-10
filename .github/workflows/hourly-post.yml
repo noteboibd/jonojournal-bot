@@ -2,7 +2,7 @@ name: Hourly Bangla news post
 
 on:
   schedule:
-    - cron: "7 * * * *"        # every hour at minute 7 (UTC; the bot uses Dhaka time internally)
+    - cron: "7,37 * * * *"     # twice an hour: GitHub often skips runs; the bot posts at most once per ~hour
   workflow_dispatch:
     inputs:
       category:
@@ -44,6 +44,10 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}  # optional in gnews mode: enables the rewrite
           TEMPLATE: ${{ vars.TEMPLATE || 'paper' }}            # paper = white newspaper card, dark = dark card
           USE_SOURCE_PHOTOS: ${{ vars.USE_SOURCE_PHOTOS || 'true' }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}       # optional: better stock photos (free key)
+          AD_HOURS: ${{ vars.AD_HOURS }}                       # sponsor ad hours, Dhaka time, e.g. 11,16,21
+          AD_SLIDES: ${{ vars.AD_SLIDES }}                     # 1,2 = both slides
+          PALETTE: ${{ vars.PALETTE }}                         # flag_light | flag_bold | navy | classic
           REWRITE_MODEL: ${{ vars.REWRITE_MODEL }}
           HEADER_COLOR: ${{ vars.HEADER_COLOR }}
           PAGE_COLOR: ${{ vars.PAGE_COLOR }}
@@ -87,6 +91,8 @@ jobs:
         env:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          FACEBOOK_POST: ${{ vars.FACEBOOK_POST }}            # set to false to stop Facebook posts
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}               # optional
           IMAGES_COMMIT_SHA: ${{ steps.host.outputs.sha }}
         run: python -m bot.main publish
 
