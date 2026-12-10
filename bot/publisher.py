@@ -5,6 +5,7 @@ a few requests (HTTP 429). Instead we read each outlet's own RSS feed, find the 
 same headline, and take its direct link, photo and text from there."""
 import html
 import re
+from urllib.parse import parse_qs, quote_plus
 import xml.etree.ElementTree as ET
 from urllib.parse import urljoin, urlparse
 
@@ -104,6 +105,8 @@ def parse_items(xml_text: str) -> list[dict]:
                 title = TAG.sub("", html.unescape(ch.text or "")).strip()
             elif name == "link":
                 link = (ch.text or ch.get("href") or "").strip() or link
+            elif name == "image" and (ch.text or "").startswith("http"):
+                image = image or ch.text.strip()
             elif name in ("content", "thumbnail") and ch.get("url"):
                 image = image or ch.get("url")
             elif name == "enclosure" and (ch.get("type") or "").startswith("image"):
@@ -153,3 +156,59 @@ def find(source: str, title: str) -> dict | None:
         if s > score:
             best, score = it, s
     return best if score >= 0.55 else None
+
+
+BING_LEFT = 20   # Bing searches allowed per run
+
+
+def real_link(link: str) -> str:
+    """Bing wraps links as .../apiclick.aspx?...&url=<real url>; unwrap them."""
+    if "bing.com" in link and "url=" in link:
+        q = parse_qs(urlparse(link).query)
+        if q.get("url"):
+            return q["url"][0]
+    return link
+
+
+def bing_find(title: str, source: str = "") -> dict | None:
+    """Search Bing News for the exact headline; -> the matching item with a direct link."""
+    global BING_LEFT
+    if BING_LEFT <= 0:
+        return None
+    BING_LEFT -= 1
+    from .gnews import similar
+    r = _get(f"https://www.bing.com/news/search?q={quote_plus(title)}&format=rss&setlang=bn")
+    if r is None:
+        return None
+    try:
+        items = parse_items(r.text)
+    except ET.ParseError:
+        return None
+    home = homepage(source)
+    domain = urlparse(home).netloc.replace("www.", "") if home else ""
+    best, score = None, 0.0
+    for it in items:
+        it["link"] = real_link(it["link"])
+        sc = similar(title, it["title"]) + (0.2 if domain and domain in it["link"] else 0)
+        if sc > score:
+            best, score = it, sc
+    return best if score >= 0.55 else None
+
+
+def locate(source: str, title: str) -> tuple[dict | None, str]:
+    """-> (item, how): the outlet's own feed first, then Bing News."""
+    it = find(source, title)
+    if it:
+        return it, "feed"
+    it = bing_find(title, source)
+    return (it, "bing") if it else (None, "")
+
+
+def check(sources: list[str]):
+    """Diagnostics for the log: which outlets' feeds can be read from GitHub."""
+    for src in sources:
+        items = items_for(src)
+        print(f"{'OK  ' if items else 'FAIL'} feed {src:14} {len(items):3} items  {homepage(src)}")
+    r = _get("https://www.bing.com/news/search?q=%E0%A6%AC%E0%A6%BE%E0%A6%82%E0%A6%B2%E0%A6%BE%E0%A6%A6%E0%A7%87%E0%A6%B6&format=rss")
+    n = len(parse_items(r.text)) if r is not None and "<rss" in r.text[:500] else 0
+    print(f"{'OK  ' if n else 'FAIL'} bing news  {n} items")

@@ -87,7 +87,7 @@ def paper_post(story: dict) -> dict | None:
     global DECODES_LEFT
     url, text, photo_url, photo_source = None, "", "", ""
     for i, c in enumerate(story["coverage"][:5]):
-        item = publisher.find(c["source"], c["title"])
+        item, how = publisher.locate(c["source"], c["title"])
         u = item["link"] if item else None
         if not u and DECODES_LEFT > 0 and (c.get("link") or i == 0):
             DECODES_LEFT -= 1
@@ -103,6 +103,8 @@ def paper_post(story: dict) -> dict | None:
         if item and len(item["text"]) > len(a["text"]):
             a["text"] = item["text"]               # some feeds carry the whole article
         img = a["image_url"] or (item["image"] if item else "")
+        print(f"  {c['source']}: found via {how or 'google'}, text {len(a['text'])} chars, "
+              f"photo {'yes' if img else 'no'}")
         url = url or u
         if len(text) < 300 and len(a["text"]) > len(text):
             text = a["text"]

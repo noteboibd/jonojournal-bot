@@ -190,8 +190,11 @@ BN = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
 
 
 def check_feeds():
-    """Print how many usable stories each feed returns right now."""
-    for cat in FEEDS:
+    """Test one Google feed (more would use up Google's limit) and the outlets' own feeds."""
+    from . import publisher
+    publisher.check(["প্রথম আলো", "bdnews24.com", "কালের কণ্ঠ", "যুগান্তর", "সমকাল", "ইত্তেফাক",
+                     "বাংলা ট্রিবিউন", "জাগো নিউজ", "ঢাকা পোস্ট", "বাংলাদেশ প্রতিদিন", "BBC", "ডয়চে ভেলে"])
+    for cat in ["national"]:
         try:
             stories = fetch(cat)
             multi = sum(1 for s in stories if len(s["coverage"]) >= config.MIN_SOURCES)
