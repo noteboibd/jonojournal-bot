@@ -163,6 +163,8 @@ def add_sponsor(post: dict, now: datetime, history: list[dict]):
     due = sum(1 for h in config.AD_HOURS if h <= now.hour)
     if done >= due:
         return
+    if history and history[-1].get("sponsor"):
+        return   # never two ads in a row: the missed one goes on the post after next
     ad = ads[(now.toordinal() * len(config.AD_HOURS) + done) % len(ads)]   # sponsors take turns
     sponsor = ad.stem.replace("_", " ").replace("-", " ").strip()
     post["ad_file"] = str(ad.relative_to(config.ROOT))
